@@ -1,0 +1,34 @@
+#!/data/data/com.termux/files/usr/bin/sh
+# Ensure a localhost forward to a tailnet machine's Rakazo (:5173).
+# usage: tsfwd <asus|terminal|acer> <localport>
+#   asus=5173 (terminal-2), terminal=5175 (old asus), acer=5174 (terminal-1)
+alias="$1"; lport="$2"
+case "$alias" in asus|terminal|acer) ;; *) echo "usage: tsfwd <asus|terminal|acer> <lport>" >&2; exit 1;; esac
+case "$lport" in ''|*[!0-9]*) echo "bad port: $lport" >&2; exit 1;; esac
+
+termux-wake-lock 2>/dev/null
+$HOME/tailscale-bin/ts-up.sh
+sleep 1
+
+# Already answering, or a managed loop for this port already exists
+# (including the ones started by `tunnels`)? Nothing to do.
+if nc -z 127.0.0.1 "$lport" 2>/dev/null; then exit 0; fi
+if pgrep -f "ssh.*-L $lport:" >/dev/null 2>&1; then exit 0; fi
+
+echo "$(date '+%F %T') start forward $alias -> 127.0.0.1:$lport" >>"$HOME/tsfwd.log"
+# Retry loop. If Tailscale SSH demands a "check mode" re-auth, pop the auth
+# URL in the browser so the user can approve it; next retry then connects.
+setsid sh -c '
+while true; do
+  out=$(ssh -L '"$lport"':127.0.0.1:5173 -N -T \
+    -o BatchMode=yes -o ExitOnForwardFailure=yes -o ConnectTimeout=15 \
+    -o ServerAliveInterval=30 -o ServerAliveCountMax=3 '"$alias"' 2>&1)
+  echo "$out"
+  url=$(printf %s "$out" | grep -o "https://login.tailscale.com/a/[a-z0-9]*" | head -1)
+  if [ -n "$url" ] && [ "$url" != "$(cat "$HOME/.tsfwd-url-'"$lport"'" 2>/dev/null)" ]; then
+    termux-open-url "$url"
+    echo "$url" > "$HOME/.tsfwd-url-'"$lport"'"
+  fi
+  sleep 5
+done' >>"$HOME/tsfwd-$lport.log" 2>&1 </dev/null &
+exit 0
