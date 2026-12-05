@@ -9,6 +9,8 @@ web UI (`:5173`) in the browser.
 | Rakazo 1 | terminal-2 · ASUS VivoBook (main) | 100.112.192.117 | 5173 |
 | Rakazo 2 | terminal · old ASUS | 100.76.116.65 | 5175 |
 | Rakazo 3 | terminal-1 · Acer | 100.122.176.123 | 5174 |
+| ntfy | terminal-2 · notifications (:2586) | 100.112.192.117 | 2587 |
+| Ollama | terminal-2 · local models (:11434) | 100.112.192.117 | 11434 |
 
 ## How it works
 

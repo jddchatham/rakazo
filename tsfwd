@@ -1,10 +1,13 @@
 #!/data/data/com.termux/files/usr/bin/sh
-# Ensure a localhost forward to a tailnet machine's Rakazo (:5173).
-# usage: tsfwd <asus|terminal|acer> <localport>
-#   asus=5173 (terminal-2), terminal=5175 (old asus), acer=5174 (terminal-1)
-alias="$1"; lport="$2"
-case "$alias" in asus|terminal|acer) ;; *) echo "usage: tsfwd <asus|terminal|acer> <lport>" >&2; exit 1;; esac
+# Ensure a localhost forward to a tailnet machine service.
+# usage: tsfwd <asus|terminal|acer> <localport> [remoteport=5173]
+#   Rakazo:  asus=5173, terminal=5175, acer=5174  (remote :5173)
+#   ntfy:    asus=2587 (remote :2586; 2586 is acer's legacy forward)
+#   Ollama:  asus=11434 (remote :11434)
+alias="$1"; lport="$2"; rport="${3:-5173}"
+case "$alias" in asus|terminal|acer) ;; *) echo "usage: tsfwd <asus|terminal|acer> <lport> [rport]" >&2; exit 1;; esac
 case "$lport" in ''|*[!0-9]*) echo "bad port: $lport" >&2; exit 1;; esac
+case "$rport" in ''|*[!0-9]*) echo "bad port: $rport" >&2; exit 1;; esac
 
 termux-wake-lock 2>/dev/null
 $HOME/tailscale-bin/ts-up.sh
@@ -15,12 +18,12 @@ sleep 1
 if nc -z 127.0.0.1 "$lport" 2>/dev/null; then exit 0; fi
 if pgrep -f "ssh.*-L $lport:" >/dev/null 2>&1; then exit 0; fi
 
-echo "$(date '+%F %T') start forward $alias -> 127.0.0.1:$lport" >>"$HOME/tsfwd.log"
+echo "$(date '+%F %T') start forward $alias:$rport -> 127.0.0.1:$lport" >>"$HOME/tsfwd.log"
 # Retry loop. If Tailscale SSH demands a "check mode" re-auth, pop the auth
-# URL in the browser so the user can approve it; next retry then connects.
+# URL in the browser (once per URL); the next retry then connects.
 setsid sh -c '
 while true; do
-  out=$(ssh -L '"$lport"':127.0.0.1:5173 -N -T \
+  out=$(ssh -L '"$lport"':127.0.0.1:'"$rport"' -N -T \
     -o BatchMode=yes -o ExitOnForwardFailure=yes -o ConnectTimeout=15 \
     -o ServerAliveInterval=30 -o ServerAliveCountMax=3 '"$alias"' 2>&1)
   echo "$out"

@@ -20,17 +20,19 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 
 /**
- * One tap = ssh local-forward (via Termux + tailscaled SOCKS) to a machine's
- * Rakazo on :5173, then open the forwarded localhost port in the browser.
- * Three launcher icons (activity-aliases .R1/.R2/.R3) pick the machine.
+ * One tap = ssh local-forward (via Termux + tailscaled SOCKS) to a service on
+ * a tailnet machine, then open the forwarded localhost port in the browser.
+ * Launcher icons are activity-aliases (.R1/.R2/.R3/.N1/.O1) picking the row.
  */
 public class MainActivity extends Activity {
 
-    // {label, ssh alias, machine description, local forward port}
-    private static final String[][] MACHINES = {
-        {"Rakazo 1", "asus",     "terminal-2 · ASUS VivoBook (main)", "5173"},
-        {"Rakazo 2", "terminal", "terminal · old ASUS",               "5175"},
-        {"Rakazo 3", "acer",     "terminal-1 · Acer",                 "5174"},
+    // {label, ssh alias, machine description, local port, remote port}
+    private static final String[][] SERVICES = {
+        {"Rakazo 1", "asus",     "terminal-2 · ASUS VivoBook (main)", "5173",  "5173"},
+        {"Rakazo 2", "terminal", "terminal · old ASUS",               "5175",  "5173"},
+        {"Rakazo 3", "acer",     "terminal-1 · Acer",                 "5174",  "5173"},
+        {"ntfy",     "asus",     "terminal-2 · notifications",        "2587",  "2586"},
+        {"Ollama",   "asus",     "terminal-2 · local models",         "11434", "11434"},
     };
 
     private static final String PERM = "com.termux.permission.RUN_COMMAND";
@@ -66,9 +68,13 @@ public class MainActivity extends Activity {
     private void handle(Intent intent) {
         String comp = "";
         try { comp = intent.getComponent().getShortClassName(); } catch (Exception ignored) {}
-        idx = comp.endsWith("R2") ? 1 : comp.endsWith("R3") ? 2 : 0;
-        titleView.setText(MACHINES[idx][0]);
-        subView.setText(MACHINES[idx][2]);
+        if (comp.endsWith("R2")) idx = 1;
+        else if (comp.endsWith("R3")) idx = 2;
+        else if (comp.endsWith("N1")) idx = 3;
+        else if (comp.endsWith("O1")) idx = 4;
+        else idx = 0;
+        titleView.setText(SERVICES[idx][0]);
+        subView.setText(SERVICES[idx][2]);
         go();
     }
 
@@ -97,13 +103,13 @@ public class MainActivity extends Activity {
     }
 
     private void startTunnel() {
-        setStatus("Connecting…", "starting ssh tunnel to " + MACHINES[idx][2]);
+        setStatus("Connecting…", "starting ssh tunnel to " + SERVICES[idx][2]);
         try {
             Intent i = new Intent("com.termux.service_execute");
             i.setClassName("com.termux", "com.termux.app.TermuxService");
             i.putExtra("com.termux.execute.command", TSFWD);
-            i.putExtra("com.termux.execute.arguments",
-                    new String[]{MACHINES[idx][1], MACHINES[idx][3]});
+            i.putExtra("com.termux.execute.arguments", new String[]{
+                    SERVICES[idx][1], SERVICES[idx][3], SERVICES[idx][4]});
             i.putExtra("com.termux.execute.working_directory",
                     "/data/data/com.termux/files/home");
             i.putExtra("com.termux.execute.background", true);
@@ -120,7 +126,7 @@ public class MainActivity extends Activity {
     private void poll() {
         if (waiting) return;
         waiting = true;
-        final int port = Integer.parseInt(MACHINES[idx][3]);
+        final int port = Integer.parseInt(SERVICES[idx][3]);
         new Thread(new Runnable() {
             public void run() {
                 boolean up = false;
@@ -140,9 +146,9 @@ public class MainActivity extends Activity {
                     public void run() {
                         waiting = false;
                         if (ok) {
-                            openRakazo(port);
+                            openService(port);
                         } else {
-                            setStatus("No answer from " + MACHINES[idx][2],
+                            setStatus("No answer from " + SERVICES[idx][2],
                                     "machine may be offline. If the phone just rebooted, "
                                     + "open Termux once, then tap Retry.");
                             retryButton.setVisibility(View.VISIBLE);
@@ -153,8 +159,9 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    private void openRakazo(int port) {
-        setStatus("Tunnel up — opening Rakazo", "http://127.0.0.1:" + port);
+    private void openService(int port) {
+        setStatus("Tunnel up — opening " + SERVICES[idx][0],
+                "http://127.0.0.1:" + port);
         try {
             startActivity(new Intent(Intent.ACTION_VIEW,
                     Uri.parse("http://127.0.0.1:" + port)));
@@ -229,7 +236,7 @@ public class MainActivity extends Activity {
         hint.setTextColor(FAINT);
         hint.setTextSize(11);
         hint.setGravity(Gravity.CENTER);
-        hint.setText("ssh tunnel via Termux + tailscaled → machine :5173\n"
+        hint.setText("ssh tunnel via Termux + tailscaled → machine service\n"
                 + "after a phone reboot, open Termux once so the tunnel daemon starts");
         root.addView(hint, lp(40));
 
