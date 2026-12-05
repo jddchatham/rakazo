@@ -1,9 +1,13 @@
 package com.rakazo.app;
 
 import android.app.Activity;
+import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
+import android.content.BroadcastReceiver;
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
@@ -13,6 +17,7 @@ import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -23,6 +28,7 @@ import android.widget.Toast;
 
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.util.List;
 
 /**
  * One tap = ssh local-forward (via Termux + tailscaled SOCKS) to a service on
@@ -42,6 +48,7 @@ public class MainActivity extends Activity {
 
     private static final String PERM = "com.termux.permission.RUN_COMMAND";
     private static final String TSFWD = "/data/data/com.termux/files/home/bin/tsfwd";
+    private static final String PIN_DONE = "com.rakazo.app.PIN_DONE";
 
     private static final String[] ALIASES = {"R1", "R2", "R3", "N1", "O1"};
     private static final int[] ICONS = {
@@ -61,6 +68,8 @@ public class MainActivity extends Activity {
     private TextView detailView;
     private Button retryButton;
     private boolean waiting;
+    private boolean permDenied;
+    private BroadcastReceiver pinReceiver;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -73,6 +82,26 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         handle(intent);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // coming back from the permission settings page after granting
+        if (permDenied && Build.VERSION.SDK_INT >= 23
+                && checkSelfPermission(PERM) == PackageManager.PERMISSION_GRANTED) {
+            permDenied = false;
+            startTunnel();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (pinReceiver != null) {
+            try { unregisterReceiver(pinReceiver); } catch (Exception ignored) {}
+            pinReceiver = null;
+        }
     }
 
     private void handle(Intent intent) {
@@ -89,6 +118,8 @@ public class MainActivity extends Activity {
     }
 
     private void go() {
+        permDenied = false;
+        retryButton.setText("RETRY");
         retryButton.setVisibility(View.GONE);
         if (Build.VERSION.SDK_INT >= 23
                 && checkSelfPermission(PERM) != PackageManager.PERMISSION_GRANTED) {
@@ -108,7 +139,13 @@ public class MainActivity extends Activity {
         if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
             startTunnel();
         } else {
-            setStatus("Permission denied", "the tunnel needs Termux access — tap Retry");
+            // once denied, Android often won't show the dialog again —
+            // send the user to the app permission page instead
+            permDenied = true;
+            setStatus("Permission denied",
+                    "tap below → Permissions → allow \"run commands in Termux\"");
+            retryButton.setText("OPEN PERMISSION SETTINGS");
+            retryButton.setVisibility(View.VISIBLE);
         }
     }
 
@@ -185,8 +222,9 @@ public class MainActivity extends Activity {
         detailView.setText(d == null ? "" : d);
     }
 
-    // Ask the launcher to drop every icon straight onto the home screen
-    // (Samsung puts new apps in the app drawer only, so offer this shortcut).
+    // Pin icons to the home screen ONE AT A TIME: each accepted dialog
+    // triggers the next via the PIN_DONE callback; if a dialog is dismissed
+    // the user taps the button again to continue where it left off.
     private void pinAll() {
         if (Build.VERSION.SDK_INT < 26) {
             Toast.makeText(this, "Long-press the app in the app list → Add to Home",
@@ -199,17 +237,47 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_LONG).show();
             return;
         }
+        List<ShortcutInfo> pinned = sm.getPinnedShortcuts();
+        int next = -1;
+        int left = 0;
         for (int i = 0; i < SERVICES.length; i++) {
-            Intent launch = new Intent(Intent.ACTION_MAIN);
-            launch.setComponent(new ComponentName(this, "com.rakazo.app." + ALIASES[i]));
-            launch.addCategory(Intent.CATEGORY_LAUNCHER);
-            ShortcutInfo si = new ShortcutInfo.Builder(this, "pin_" + ALIASES[i])
-                    .setShortLabel(SERVICES[i][0])
-                    .setIcon(Icon.createWithResource(this, ICONS[i]))
-                    .setIntent(launch)
-                    .build();
-            sm.requestPinShortcut(si, null);
+            boolean have = false;
+            for (ShortcutInfo p : pinned) {
+                if (("pin_" + ALIASES[i]).equals(p.getId())) { have = true; break; }
+            }
+            if (!have) { if (next < 0) next = i; left++; }
         }
+        if (next < 0) {
+            Toast.makeText(this, "All icons are on your home screen already",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (pinReceiver == null) {
+            pinReceiver = new BroadcastReceiver() {
+                public void onReceive(Context c, Intent i) { pinAll(); }
+            };
+            IntentFilter f = new IntentFilter(PIN_DONE);
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(pinReceiver, f, 4 /* RECEIVER_NOT_EXPORTED */);
+            } else {
+                registerReceiver(pinReceiver, f);
+            }
+        }
+        Intent launch = new Intent(Intent.ACTION_MAIN);
+        launch.setComponent(new ComponentName(this, "com.rakazo.app." + ALIASES[next]));
+        launch.addCategory(Intent.CATEGORY_LAUNCHER);
+        ShortcutInfo si = new ShortcutInfo.Builder(this, "pin_" + ALIASES[next])
+                .setShortLabel(SERVICES[next][0])
+                .setIcon(Icon.createWithResource(this, ICONS[next]))
+                .setIntent(launch)
+                .build();
+        Intent cb = new Intent(PIN_DONE);
+        cb.setPackage(getPackageName());
+        PendingIntent pi = PendingIntent.getBroadcast(this, next, cb,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Toast.makeText(this, "Tap Add — " + left + " icon" + (left > 1 ? "s" : "")
+                + " left", Toast.LENGTH_SHORT).show();
+        sm.requestPinShortcut(si, pi.getIntentSender());
     }
 
     private LinearLayout.LayoutParams lp(int topMarginDp) {
@@ -265,12 +333,24 @@ public class MainActivity extends Activity {
         retryButton.setBackground(gb);
         retryButton.setVisibility(View.GONE);
         retryButton.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { go(); }
+            public void onClick(View v) {
+                if (permDenied) {
+                    try {
+                        startActivity(new Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:" + getPackageName())));
+                    } catch (Exception e) {
+                        requestPermissions(new String[]{PERM}, 7);
+                    }
+                } else {
+                    go();
+                }
+            }
         });
         root.addView(retryButton, lp(26));
 
         Button pinButton = new Button(this);
-        pinButton.setText("ADD ALL ICONS TO HOME SCREEN");
+        pinButton.setText("ADD ICONS TO HOME SCREEN");
         pinButton.setTextColor(FG);
         GradientDrawable pb = new GradientDrawable();
         pb.setColor(0xFF1C2128);
