@@ -2,10 +2,14 @@ package com.rakazo.app;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ShortcutInfo;
+import android.content.pm.ShortcutManager;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -15,6 +19,7 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -37,6 +42,11 @@ public class MainActivity extends Activity {
 
     private static final String PERM = "com.termux.permission.RUN_COMMAND";
     private static final String TSFWD = "/data/data/com.termux/files/home/bin/tsfwd";
+
+    private static final String[] ALIASES = {"R1", "R2", "R3", "N1", "O1"};
+    private static final int[] ICONS = {
+        R.drawable.ic_r1, R.drawable.ic_r2, R.drawable.ic_r3,
+        R.drawable.ic_n1, R.drawable.ic_o1};
 
     private static final int BG = 0xFF0D1117;
     private static final int FG = 0xFFE6EDF3;
@@ -175,6 +185,33 @@ public class MainActivity extends Activity {
         detailView.setText(d == null ? "" : d);
     }
 
+    // Ask the launcher to drop every icon straight onto the home screen
+    // (Samsung puts new apps in the app drawer only, so offer this shortcut).
+    private void pinAll() {
+        if (Build.VERSION.SDK_INT < 26) {
+            Toast.makeText(this, "Long-press the app in the app list → Add to Home",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        ShortcutManager sm = getSystemService(ShortcutManager.class);
+        if (sm == null || !sm.isRequestPinShortcutSupported()) {
+            Toast.makeText(this, "Launcher can't pin icons — drag them from the app list",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        for (int i = 0; i < SERVICES.length; i++) {
+            Intent launch = new Intent(Intent.ACTION_MAIN);
+            launch.setComponent(new ComponentName(this, "com.rakazo.app." + ALIASES[i]));
+            launch.addCategory(Intent.CATEGORY_LAUNCHER);
+            ShortcutInfo si = new ShortcutInfo.Builder(this, "pin_" + ALIASES[i])
+                    .setShortLabel(SERVICES[i][0])
+                    .setIcon(Icon.createWithResource(this, ICONS[i]))
+                    .setIntent(launch)
+                    .build();
+            sm.requestPinShortcut(si, null);
+        }
+    }
+
     private LinearLayout.LayoutParams lp(int topMarginDp) {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -231,6 +268,19 @@ public class MainActivity extends Activity {
             public void onClick(View v) { go(); }
         });
         root.addView(retryButton, lp(26));
+
+        Button pinButton = new Button(this);
+        pinButton.setText("ADD ALL ICONS TO HOME SCREEN");
+        pinButton.setTextColor(FG);
+        GradientDrawable pb = new GradientDrawable();
+        pb.setColor(0xFF1C2128);
+        pb.setStroke((int) d, 0xFF3FD97F);
+        pb.setCornerRadius(22 * d);
+        pinButton.setBackground(pb);
+        pinButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { pinAll(); }
+        });
+        root.addView(pinButton, lp(16));
 
         TextView hint = new TextView(this);
         hint.setTextColor(FAINT);
